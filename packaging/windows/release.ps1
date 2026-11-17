@@ -15,7 +15,9 @@ Tag forms:  v1.2.3 (stable)   v1.2.3-alpha.N   v1.2.3-beta.N   v1.2.3-rc.N  (pre
 The tag must match the version in pyproject.toml, which uses the Python spelling:
     v0.1.0-beta.1  <->  version = "0.1.0b1"
 
-Needs the GitHub CLI (gh) signed in with push access.
+Needs the GitHub CLI (gh) signed in with push access, and minisign with the release signing key
+(sign-sums.ps1): every release's SHA256SUMS.txt is signed, betas included, because Linux managers
+refuse an update without that signature. minisign asks for the key's passphrase.
 #>
 param(
     [Parameter(Mandatory)][string]$Tag,
@@ -52,6 +54,9 @@ if (git status --porcelain) { throw "There are uncommitted changes. Commit them 
 if (git tag --list $Tag) { throw "Tag $Tag already exists." }
 gh auth status *> $null
 if ($LASTEXITCODE) { throw "The GitHub CLI is not signed in. Run: gh auth login" }
+# Every release's checksums are signed for Linux managers (sign-sums.ps1); fail before building.
+$signSums = Join-Path $here "sign-sums.ps1"
+& $signSums -CheckOnly
 
 if ($signed) {
     & (Join-Path $here "build.ps1") -Sign -RequireInstaller
@@ -71,17 +76,20 @@ $sums = Join-Path $root "build\release\SHA256SUMS.txt"
 # Listed under the names people download: GitHub stores uploads with dots for spaces.
 $assets | ForEach-Object { "{0}  {1}" -f (Get-FileHash $_ -Algorithm SHA256).Hash.ToLower(), ((Split-Path $_ -Leaf) -replace ' ', '.') } | Set-Content $sums -Encoding ascii
 $assets += $sums
+# Linux managers install an update only if this signature is valid (vsm/core/signing.py).
+& $signSums -File $sums -Tag $Tag
+$assets += "$sums.minisig"
 
 git tag -a $Tag -m "Vein Server Manager $Tag"
 git push origin $Tag
 if ($LASTEXITCODE) { throw "Pushing the tag failed." }
 
 # Shown on the release page in place of the file names (gh's "file#label"); downloads keep the file name.
-$labels = @("Windows installer", "Windows portable (zip)", "Linux package (wheel)", "Checksums")
+$labels = @("Windows installer", "Windows portable (zip)", "Linux package (wheel)", "Checksums", "Checksums signature")
 $uploads = for ($i = 0; $i -lt $assets.Count; $i++) { "$($assets[$i])#$($labels[$i]): $((Split-Path $assets[$i] -Leaf) -replace ' ', '.')" }
 $arguments = @("release", "create", $Tag) + $uploads + @("--title", "Vein Server Manager $Tag", "--generate-notes", "--verify-tag")
 if (-not $signed) {
-    $arguments += @("--notes", "**This build is not code-signed.** Windows will warn about an unknown publisher (More info > Run anyway). Check the download against SHA256SUMS.txt: ``Get-FileHash '.\VSM.$version.Setup.exe'``")
+    $arguments += @("--notes", "**This build is not code-signed.** Windows will warn about an unknown publisher (More info > Run anyway). Check the download against SHA256SUMS.txt: ``Get-FileHash '.\VSM.$version.Setup.exe'``. SHA256SUMS.txt itself is signed: ``minisign -Vm SHA256SUMS.txt -P <public key from the README>``")
 }
 if ($prerelease) { $arguments += "--prerelease" }
 if ($draft) { $arguments += "--draft" }

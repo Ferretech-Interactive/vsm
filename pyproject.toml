@@ -17,6 +17,7 @@ dependencies = [
     "python-multipart>=0.0.9",
     "pydantic>=2.6",
     "truststore>=0.10",
+    "cryptography>=42",  # Linux self-update: release signature check (vsm/core/signing.py)
 ]
 
 [project.optional-dependencies]

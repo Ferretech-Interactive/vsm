@@ -1,3 +1,5 @@
 * text=auto
 *.sh text eol=lf
 Dockerfile text eol=lf
+# Signed fixtures must stay byte-for-byte as signed
+tests/fixtures/** -text

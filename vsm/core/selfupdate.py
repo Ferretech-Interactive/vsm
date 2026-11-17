@@ -3,15 +3,18 @@
 Nothing here needs root, and the installed program is never modified:
 
 1. The new release's wheel is downloaded from this project's GitHub releases, checked against the
-   release's SHA256SUMS.txt, and installed into a fresh virtualenv under `<data>/manager/versions/`.
+   release's SHA256SUMS.txt, whose minisign signature must be valid for a key pinned in
+   `signing.py` and name this release, and installed into a fresh virtualenv under
+   `<data>/manager/versions/`.
 2. The manager shuts its HTTP server down, leaves the game server running, and replaces its own
    process image with the new version (`os.execv`). The process ID does not change, so systemd and
    Docker see nothing, and the game server stays a child of the same process.
 3. Every later start goes through the installed program first (`chain()`), which hands over to the
    newest version that has proved it can start. One that fails is never tried twice.
 
-Trust is GitHub and PyPI over HTTPS, the same as `install.sh`. Releases are not signed yet.
-Windows uses Setup.exe instead (`vsm/desktop/updater.py`).
+The manager's own code is trusted only through that signature, not through GitHub. Its
+dependencies still come from PyPI over HTTPS, and the first install (`install.sh`) trusts GitHub
+over HTTPS. Windows uses Setup.exe instead (`vsm/desktop/updater.py`).
 """
 from __future__ import annotations
 
@@ -29,6 +32,7 @@ import urllib.request
 from pathlib import Path
 
 from .. import VsmError, __version__
+from . import signing
 from .updates import REPO_URL, parse
 
 log = logging.getLogger("vsm.selfupdate")
@@ -36,6 +40,7 @@ log = logging.getLogger("vsm.selfupdate")
 SUPPORTED = sys.platform.startswith("linux") and not getattr(sys, "frozen", False)
 DOWNLOADS = REPO_URL + "/releases/download/"
 SUMS_NAME = "SHA256SUMS.txt"
+SIG_NAME = SUMS_NAME + ".minisig"
 MAX_WHEEL = 100 * 1024 * 1024
 HEALTHY_AFTER = 20  # seconds a new version must stay up before it is trusted on later starts
 PIP_TIMEOUT = 15 * 60
@@ -119,10 +124,10 @@ def chain() -> None:
 
 # ---------- release assets ----------
 
-def assets(release: dict | None) -> tuple[str, str, str] | None:
-    """(wheel name, wheel URL, checksums URL) of a release, or None if it has no Linux package.
-    Only this repository's own release downloads are accepted."""
-    wheel = sums = None
+def assets(release: dict | None) -> tuple[str, str, str, str] | None:
+    """(wheel name, wheel URL, checksums URL, signature URL) of a release, or None if it has no
+    signed Linux package. Only this repository's own release downloads are accepted."""
+    wheel = sums = sig = None
     for asset in (release or {}).get("assets") or []:
         name, url = str(asset.get("name", "")), str(asset.get("browser_download_url", ""))
         if not url.startswith(DOWNLOADS):
@@ -131,7 +136,9 @@ def assets(release: dict | None) -> tuple[str, str, str] | None:
             wheel = (name, url)
         elif name == SUMS_NAME:
             sums = url
-    return (wheel[0], wheel[1], sums) if wheel and sums else None
+        elif name == SIG_NAME:
+            sig = url
+    return (wheel[0], wheel[1], sums, sig) if wheel and sums and sig else None
 
 
 def expected_hash(sums_text: str, name: str) -> str | None:
@@ -179,7 +186,7 @@ class SelfUpdate:
         if not info["available"]:
             raise VsmError("The manager is already up to date.", 409)
         if not target:
-            raise VsmError(f"Release {info['latest']} has no Linux package to install from. Re-run the install script instead.", 409)
+            raise VsmError(f"Release {info['latest']} has no signed Linux package to install from. Re-run the install script instead.", 409)
         with self._lock:
             if self.state in ("working", "restarting"):
                 raise VsmError("An update is already running.", 409)
@@ -192,9 +199,9 @@ class SelfUpdate:
         self.m.event("UPDATE", f"Manager update: {step}.")
         self.m.server.publish_status()
 
-    def _run(self, tag: str, name: str, url: str, sums_url: str) -> None:
+    def _run(self, tag: str, name: str, url: str, sums_url: str, sig_url: str) -> None:
         try:
-            python = self._install(tag, name, url, sums_url)
+            python = self._install(tag, name, url, sums_url, sig_url)
             self.state = "restarting"
             self._progress(f"restarting into {tag}; the game server keeps running")
             self.m.reexec = python
@@ -205,11 +212,13 @@ class SelfUpdate:
             log.exception("self-update failed")
             self.m.server.publish_status()
 
-    def _install(self, tag: str, name: str, url: str, sums_url: str) -> str:
+    def _install(self, tag: str, name: str, url: str, sums_url: str, sig_url: str) -> str:
         """Download, verify and install the release into its own virtualenv; returns its python."""
         self._progress(f"downloading {tag}")
+        sums = _fetch(sums_url, 64 * 1024)
+        signing.verify(sums, _fetch(sig_url, signing.MAX_SIGNATURE).decode("utf-8", "replace"), f"vsm {tag}")
         wheel = _fetch(url, MAX_WHEEL)
-        wanted = expected_hash(_fetch(sums_url, 64 * 1024).decode("utf-8", "replace"), name)
+        wanted = expected_hash(sums.decode("utf-8", "replace"), name)
         if not wanted or hashlib.sha256(wheel).hexdigest() != wanted:
             raise VsmError("The download does not match the release's checksum; nothing was installed.")
 

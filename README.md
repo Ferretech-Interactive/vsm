@@ -62,6 +62,7 @@ browser on another machine.
 - [Settings](#settings)
   - [Where things are stored](#where-things-are-stored)
 - [Security](#security)
+  - [Verifying a download](#verifying-a-download)
 - [REST API](#rest-api)
 - [Development](#development)
   - [Releases](#releases)
@@ -111,7 +112,7 @@ Windows 10, 11 or Server 2019 and later (64-bit).
 2. Run it. Stable releases are signed by FerreTech Interactive LLC; if Windows shows a different
    publisher, or none, do not run the file. Betas are not signed: Windows warns about an unknown
    publisher, and you can check the download against `SHA256SUMS.txt` on the release
-   (`Get-FileHash` in PowerShell).
+   (`Get-FileHash` in PowerShell; see [Verifying a download](#verifying-a-download)).
 3. Open **Vein Server Manager** from the Start menu. With no game server installed yet, it opens a
    guided setup and then downloads the server (several GB).
 
@@ -242,7 +243,8 @@ run the new Setup.exe yourself and choose to update. Beta builds are only offere
 
 **The manager on Linux and Docker.** The same notice is a button there too, in a browser or in the
 Windows app connected to that server. The manager downloads the release's package from GitHub,
-checks it against the release's `SHA256SUMS.txt`, installs it beside the running version (under
+checks it against the release's `SHA256SUMS.txt` and that file's signature (see
+[Verifying a download](#verifying-a-download)), installs it beside the running version (under
 `manager/` in the data folder) and restarts itself in place. **The game server keeps running and
 players stay connected**, and you stay signed in. A version that fails to start is abandoned on
 the next start in favour of the last one that worked. This updates the manager program only; a
@@ -457,9 +459,12 @@ The manager can start processes and replace files on the host, so treat access t
 - **Updating a Linux manager from the web UI** needs no root: the new version is installed with
   the manager's own account, inside its data folder. It takes no input from the page (what gets
   installed is this project's newest release, nothing else), and any signed-in administrator can
-  start it. The download is trusted because it comes from GitHub over HTTPS and matches the
-  release's checksum file; its dependencies come from PyPI. **Releases are not cryptographically
-  signed for Linux yet** (see [Planned](#planned)).
+  start it. The package is installed only if it matches the release's `SHA256SUMS.txt` and that
+  file carries a valid minisign signature, made with a key the manager has built in, for that
+  exact release. A release without one is never installed, so a changed GitHub release cannot
+  push code to your server. Two things are still trusted over HTTPS only: the package's
+  dependencies, which come from PyPI, and the first install by the install script, which
+  downloads from GitHub.
 - **UPnP** is off by default and forwards only the two game ports. It only uses an answer from
   this machine's own router (the default gateway), or, if you chose the network adapter yourself,
   from a device on that adapter's network; the control address must be the private address that
@@ -481,6 +486,26 @@ The manager can start processes and replace files on the host, so treat access t
 - The diagnostics zip (**System > Report a problem**) contains the end of the game log, which includes
   player chat.
 - The game's own HTTP API (`HTTPPort`) has no authentication. Do not publish that port.
+
+### Verifying a download
+
+Each release has a `SHA256SUMS.txt` listing every file's SHA-256 hash, and
+`SHA256SUMS.txt.minisig`, a [minisign](https://jedisct1.github.io/minisign/) signature of that
+list. The signature's trusted comment names the release, for example `vsm v0.1.0`. Release
+public key:
+
+```
+RWRi4bmjV/ClCJRShVGlPYwiY1UV5SdSIX2aiemzoc7enwk5WyjyF+NT
+```
+
+Download both files next to the file you want to check, then:
+
+```powershell
+minisign -Vm SHA256SUMS.txt -P <public key above>
+Get-FileHash '.\VSM.0.1.0.Setup.exe'    # must match its line in SHA256SUMS.txt
+```
+
+Linux managers do both checks themselves before they install an update.
 
 ## REST API
 
@@ -536,8 +561,30 @@ SimplySign Desktop) signed in:
 ```
 
 This builds (and for a signed release, signs and verifies) `VSM <version> Setup.exe` and `VSM <version> Portable.zip`,
-writes `SHA256SUMS.txt`, pushes the tag and creates a **draft** GitHub release to review and
-publish. Add `-Publish` to publish immediately. GitHub Actions only runs the tests.
+writes `SHA256SUMS.txt`, signs it with minisign (`SHA256SUMS.txt.minisig`), pushes the tag and
+creates a **draft** GitHub release to review and publish. Add `-Publish` to publish immediately.
+GitHub Actions only runs the tests.
+
+**The release signing key.** Every release is signed, betas too: Linux managers refuse an update
+without the signature. The key is separate from the Windows certificate. It is a minisign key
+file, protected by a passphrase, on the release machine. Set it up once:
+
+```powershell
+winget install jedisct1.minisign
+minisign -G -p minisign.pub -s $env:USERPROFILE\.minisign\vsm-release.key
+```
+
+Put the second line of `minisign.pub` into `PUBLIC_KEYS` in `vsm/core/signing.py` and into
+[Verifying a download](#verifying-a-download), and keep a copy of the `.key` file and its
+passphrase offline. `release.ps1` asks for the passphrase. It checks the signature with minisign
+and with the manager's own verifier before anything is uploaded. `sign-sums.ps1 -Key -PublicKey`
+rehearses this with a throwaway key. Set `VSM_MINISIGN_KEY` if the key is kept somewhere else.
+
+- **Changing the key:** add the new public key to `PUBLIC_KEYS` and release, signed with the old
+  key. Sign the next release with the new key and remove the old key from `PUBLIC_KEYS`.
+- **If the key leaks:** remove it from `PUBLIC_KEYS` and release as soon as possible with a new
+  key. A manager that has not updated yet still trusts the old key, so tell people to re-run the
+  install script (or pull the new image).
 
 | Path | |
 | --- | --- |
@@ -566,12 +613,6 @@ publish. Add `-Publish` to publish immediately. GitHub Actions only runs the tes
 
 ## Planned
 
-- **Signed releases for Linux (decide before the first stable release).** Windows only installs
-  an update signed with the FerreTech Interactive LLC certificate. A Linux manager currently
-  trusts GitHub over HTTPS plus the release's checksum file, the same as the install script.
-  Before 0.1.0 is released: decide whether to sign the Linux package (for example with a
-  minisign or SSH signing key whose public half ships in the manager) and have the manager
-  refuse an update that is not signed.
 - **Several game servers on one machine.** Today one manager runs one game server. The plan is for
   one manager to run several, each with its own install folder, ports, settings, backups, mods and
   schedule, with a switcher in the window. Not built yet.
