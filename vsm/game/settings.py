@@ -155,10 +155,12 @@ class GameSettings:
         return out
 
     def write_gameplay(self, values: dict) -> None:
-        """Store the settings that differ from the game's default and remove the rest from the files.
+        """Store the settings that differ from the default we know of, and those already in the files.
 
-        The page sends every setting. Writing the defaults too would pin them, and the server would
-        keep them after a game update that changes its defaults.
+        The page sends every setting. Adding the untouched ones too would pin them, and the server
+        would keep them after a game update that changes its defaults. A setting that is already in
+        a file is always written, never removed: our list of defaults can be older than the game, so
+        removing "the default" could give the server another value than the one chosen.
         """
         files = {"Game": IniFile(self.paths.game_ini), "Engine": IniFile(self.paths.engine_ini)}
         for label, key, _help, type_, file, section, default in rows():
@@ -178,9 +180,7 @@ class GameSettings:
                 if not _NUMBER.match(text):
                     raise VsmError(f"{label}: '{text}' is not a number.")
                 is_default = float(text) == float(default)
-            if is_default:
-                files[file].remove(section, key)
-            else:
+            if not is_default or files[file].get(section, key) is not None:
                 files[file].set(section, key, text)
         for f in files.values():
             f.save()
