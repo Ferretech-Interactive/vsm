@@ -71,7 +71,7 @@ def test_game_settings_and_gameplay(authed):
     assert authed.put("/api/game-settings", json={"password": "has space"}).status_code == 400
 
     g = authed.get("/api/gameplay").json()
-    assert g["values"]["vein.Zombies.Health"] == "40" and g["values"]["vein.PvP"] is True
+    assert g["values"]["vein.Zombies.Health"] == "60" and g["values"]["vein.PvP"] is True
     r = authed.put("/api/gameplay", json={"vein.Zombies.Health": "75", "vein.PvP": False, "vein.Movement.WalkSpeed": "300", "GS_HungerMultiplier": "1.5"})
     assert r.json()["vein.Zombies.Health"] == "75" and r.json()["vein.PvP"] is False
     assert authed.put("/api/gameplay", json={"vein.Zombies.Health": "1\n[x]"}).status_code == 400
@@ -95,13 +95,13 @@ def test_gameplay_defaults_are_not_written(authed):
     assert not paths.game_ini.exists() or "GS_" not in paths.game_ini.read_text()
 
     # Going back to the listed default is stored: the game's own default may have changed since.
-    after = authed.put("/api/gameplay", json={**everything, "vein.Zombies.Health": "40"}).json()
+    after = authed.put("/api/gameplay", json={**everything, "vein.Zombies.Health": "60"}).json()
     vein = [line for line in paths.engine_ini.read_text().splitlines() if line.startswith("vein.")]
-    assert vein == ["vein.Zombies.Health=40"] and after["vein.Zombies.Health"] == "40"
+    assert vein == ["vein.Zombies.Health=60"] and after["vein.Zombies.Health"] == "60"
 
 
 def test_gameplay_defaults_match_the_game():
-    """Values the dedicated server logged for its own settings, with no overrides (build 25708939)."""
+    """Values the dedicated server logged for its own settings, with no overrides (build 27632664)."""
     from vsm.game.gameplay import rows
 
     logged = {
@@ -112,15 +112,15 @@ def test_gameplay_defaults_match_the_game():
         "vein.ItemActorSpawner.Respawns": 1, "vein.Characters.Max": 100, "vein.Wire.TVMaxRadius": 5000, "vein.Placement.MaxUtilityCabinets": 0,
         "vein.Wire.MaxRadius": 1500, "vein.Time.NightTimeMultiplier": 3, "vein.NoSaves": 0, "vein.OfflineRaidProtection": 0, "vein.Permadeath": 0,
         "vein.PersistentCorpses": 1, "vein.Calendar.ElectricalShutoffTimeDays": 46, "vein.PvP": 1, "vein.RetainItemsOnDeath": 0,
-        "vein.Movement.RunExtraSpeed": 350, "vein.Scarcity.Difficulty": 2, "vein.Sleep.AdvanceTime": 0, "vein.StaggerChance": 0.1,
+        "vein.Movement.RunExtraSpeed": 350, "vein.Scarcity.Difficulty": 2, "vein.Sleep.AdvanceTime": 0, "vein.StaggerChance": 0.25,
         "vein.Time.StartOffsetDays": 0, "vein.StunLockChance": 0.6, "vein.StunLockDuration": 2, "vein.Movement.SwimSpeed": 300,
         "vein.Time.TimeMultiplier": 16, "vein.Time.ContinueWithNoPlayers": 0, "vein.UtilityCabinet.Interval": 4,
         "vein.UtilityCabinet.MaxPylonDistance": 5000, "vein.UtilityCabinet.MaxPylons": 6, "vein.Vehicles.Damage.OutgoingPlayerDamage": 1,
         "vein.Movement.WalkSpeed": 250, "vein.Calendar.WaterShutoffTimeDays": 30, "vein.Zombies.CrawlSpeedMultiplier": 1,
         "vein.Zombies.DamageMultiplier": 1, "vein.Zombies.HearingMultiplier": 1, "vein.ZombieInfectionChance": 0.01,
-        "vein.Zombies.RunSpeedMultiplier": 1, "vein.Zombies.CanClimb": 1, "vein.Zombies.HeadshotOnly": 0, "vein.Zombies.Health": 40,
+        "vein.Zombies.RunSpeedMultiplier": 1, "vein.Zombies.CanClimb": 1, "vein.Zombies.HeadshotOnly": 0, "vein.Zombies.Health": 60,
         "vein.Zombies.SightMultiplier": 1, "vein.AISpawner.SpawnCapMultiplierZombie": 1, "vein.Zombies.SpeedMultiplier": 1,
-        "vein.AISpawner.ZombieWalkerPercentage": 0.8, "vein.Zombies.WalkSpeedMultiplier": 1,
+        "vein.AISpawner.ZombieWalkerPercentage": 0.6, "vein.Zombies.WalkSpeedMultiplier": 1,
     }
     # Settings with no console variable behind them: the server logs "Initialized from default value".
     logged.update({"GS_HungerMultiplier": 1, "GS_ThirstMultiplier": 1, "GS_TiredMultiplier": 1, "GS_MaxThirdPersonDistance": 400, "GS_ShowScoreboardBadges": 1})

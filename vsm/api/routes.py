@@ -288,7 +288,7 @@ def put_game_settings(data: dict = Body(...), m: Manager = Depends(manager), aud
 
 @router.get("/gameplay")
 def get_gameplay(m: Manager = Depends(manager)):
-    return {"schema": schema(), "values": m.game.read_gameplay()}
+    return {"schema": schema(m.game.defaults.all()), "values": m.game.read_gameplay()}
 
 
 @router.put("/gameplay")

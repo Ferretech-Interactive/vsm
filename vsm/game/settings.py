@@ -6,6 +6,7 @@ import re
 
 from .. import VsmError
 from ..core.config import ManagerConfig
+from .defaults import GameDefaults
 from .gameplay import SCARCITY_OPTIONS, rows
 from .ini import IniFile
 from ..core.paths import Paths
@@ -52,6 +53,7 @@ def steam_ids(values: list[str]) -> list[str]:
 class GameSettings:
     def __init__(self, paths: Paths):
         self.paths = paths
+        self.defaults = GameDefaults(paths.gameplay_defaults)
         self._pending_bans: list[str] | None = None  # changed while the server ran; written again when it stops
 
     def read(self) -> dict:
@@ -139,7 +141,9 @@ class GameSettings:
     def read_gameplay(self) -> dict:
         files = {"Game": IniFile(self.paths.game_ini), "Engine": IniFile(self.paths.engine_ini)}
         out = {}
-        for _label, key, _help, type_, file, section, default in rows():
+        defaults = self.defaults.all()
+        for _label, key, _help, type_, file, section, _default in rows():
+            default = defaults[key]
             raw = files[file].get(section, key)
             if raw is None:
                 out[key] = default
@@ -159,13 +163,15 @@ class GameSettings:
 
         The page sends every setting. Adding the untouched ones too would pin them, and the server
         would keep them after a game update that changes its defaults. A setting that is already in
-        a file is always written, never removed: our list of defaults can be older than the game, so
+        a file is always written, never removed: the default we know of can be older than the game, so
         removing "the default" could give the server another value than the one chosen.
         """
         files = {"Game": IniFile(self.paths.game_ini), "Engine": IniFile(self.paths.engine_ini)}
-        for label, key, _help, type_, file, section, default in rows():
+        defaults = self.defaults.all()
+        for label, key, _help, type_, file, section, _default in rows():
             if key not in values:
                 continue
+            default = defaults[key]
             value = values[key]
             if type_ == "bool":
                 text = "1" if value else "0"  # the form Ramjet documents for both ini files

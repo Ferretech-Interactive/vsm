@@ -102,6 +102,7 @@ class Paths:
         self.config_file = self.data / "config.json"
         self.auth_file = self.data / "auth.json"
         self.history_file = self.data / "player_history.json"
+        self.gameplay_defaults = self.data / "gameplay_defaults.json"
         self.profiles = self.data / "profiles"
         self.backups = self.data / "backups"
         self.logs = self.data / "logs"

@@ -7,11 +7,12 @@ Names and defaults are checked against the game itself, not against guides. At e
 dedicated server logs each of its "Vein settings" and where the value came from:
 
     Initializing Vein setting GS_ZombiesHealth
-        Initialized from cvar (vein.Zombies.Health = 40.000000)
+        Initialized from cvar (vein.Zombies.Health = 60.000000)
     Initializing Vein setting GS_HungerMultiplier
         Initialized from default value (1.000000)
 
-With nothing overridden those values are the defaults (last checked on build 25708939). Most
+With nothing overridden those values are the defaults (last checked on build 27632664). They are
+only the starting point: defaults.py learns the installed game's own from the same lines. Most
 settings are backed by a console variable and go in Engine.ini under [ConsoleVariables]; the few
 that are not ("default value" above) go in Game.ini under [/Script/Vein.ServerSettings] by their
 GS_ name, as Ramjet's Config page describes for GS_ShowScoreboardBadges.
@@ -74,7 +75,7 @@ GAMEPLAY_DEFINITIONS = {
         ("Water Shutoff Day", "vein.Calendar.WaterShutoffTimeDays", "Day the water fails.", "number", "Engine", CVARS, "30"),
     ],
     "Zombies": [
-        ("Zombie Health", "vein.Zombies.Health", "Base HP.", "number", "Engine", CVARS, "40"),
+        ("Zombie Health", "vein.Zombies.Health", "Base HP.", "number", "Engine", CVARS, "60"),
         ("Headshots Only", "vein.Zombies.HeadshotOnly", "Only headshots kill.", "bool", "Engine", CVARS, False),
         ("Spawn Density", "vein.AISpawner.SpawnCapMultiplierZombie", "Higher is more zombies.", "number", "Engine", CVARS, "1.0"),
         ("Run Speed Multiplier", "vein.Zombies.RunSpeedMultiplier", "Sprinter speed.", "number", "Engine", CVARS, "1.0"),
@@ -88,9 +89,9 @@ GAMEPLAY_DEFINITIONS = {
         ("Damage Multiplier", "vein.Zombies.DamageMultiplier", "Zombie damage output.", "number", "Engine", CVARS, "1.0"),
         ("Hearing Multiplier", "vein.Zombies.HearingMultiplier", "Detection range.", "number", "Engine", CVARS, "1.0"),
         ("Sight Multiplier", "vein.Zombies.SightMultiplier", "Vision range.", "number", "Engine", CVARS, "1.0"),
-        ("Stagger Chance", "vein.StaggerChance", "Chance per hit (0.1 is 10%).", "number", "Engine", CVARS, "0.1"),
+        ("Stagger Chance", "vein.StaggerChance", "Chance per hit (0.25 is 25%).", "number", "Engine", CVARS, "0.25"),
         ("Stun Chance", "vein.StunLockChance", "Chance per hit (0.6 is 60%).", "number", "Engine", CVARS, "0.6"),
-        ("Walker Percentage", "vein.AISpawner.ZombieWalkerPercentage", "0.8 is 80% walkers.", "number", "Engine", CVARS, "0.8"),
+        ("Walker Percentage", "vein.AISpawner.ZombieWalkerPercentage", "0.6 is 60% walkers.", "number", "Engine", CVARS, "0.6"),
     ],
     "PvP & Vehicles": [
         ("Enable PvP", "vein.PvP", "Player versus player combat.", "bool", "Engine", CVARS, True),
@@ -111,7 +112,7 @@ GAMEPLAY_DEFINITIONS = {
 }
 
 
-def schema() -> list[dict]:
+def schema(defaults: dict) -> list[dict]:
     return [
         {
             "category": category,
@@ -121,10 +122,10 @@ def schema() -> list[dict]:
                     "key": key,
                     "help": help_,
                     "type": type_,
-                    "default": default,
+                    "default": defaults[key],
                     **({"options": [{"value": v, "label": f"{n} ({v})"} for v, n in SCARCITY_OPTIONS]} if type_ == "scarcity" else {}),
                 }
-                for label, key, help_, type_, _file, _section, default in rows
+                for label, key, help_, type_, _file, _section, _default in rows
             ],
         }
         for category, rows in GAMEPLAY_DEFINITIONS.items()

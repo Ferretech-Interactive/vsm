@@ -214,6 +214,8 @@ class ServerController:
 
     def _tick(self) -> None:
         self.usage.sample(self.pid)
+        if changed := self.m.game.defaults.finish():
+            self.m.event("SERVER", f"The game's own gameplay defaults differ from the ones shown so far: {', '.join(changed)}. The Gameplay page now shows the game's.")
         if self.pid and self.state in (State.STARTING, State.ONLINE):
             if not self._alive():
                 self._on_crash()
@@ -262,7 +264,9 @@ class ServerController:
                     st = os.fstat(f.fileno())
                     size = f.seek(0, os.SEEK_END)
                     if pos is None:
-                        pos = size
+                        # A server started with the manager has a new log, to be read from its start.
+                        new = self.proc is not None and st.st_mtime >= (self.started_at or st.st_mtime + 1)
+                        pos = 0 if new else size
                     elif (st.st_dev, st.st_ino) != ident or size < pos:
                         pos, buf = 0, b""
                     ident = (st.st_dev, st.st_ino)
@@ -298,6 +302,9 @@ class ServerController:
             self.save_active = True
         elif any(category == c and text.startswith(s) for c, s in SAVE_FINISH):
             self.save_active = False
+
+        if category == "LogVein":
+            self.m.game.defaults.note(text)
 
         if category == "LogVein" and (m := RE_KILL.match(text)):
             # Before join/leave: the names in a kill line are the players' own text.
@@ -391,6 +398,7 @@ class ServerController:
         self.ready = False
         self.save_active = False
         self.sessions.clear()
+        self.m.game.defaults.begin(self.m.steam.build_id(), [paths.game_ini, paths.engine_ini], cfg.launch.extra_args)
         with clean_dll_search():
             self.proc = subprocess.Popen(
                 cmd, cwd=paths.server, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
