@@ -85,6 +85,23 @@ def test_game_settings_and_gameplay(authed):
     assert authed.get("/api/gameplay").json()["values"]["GS_ShowScoreboardBadges"] is False
 
 
+def test_gameplay_defaults_are_not_written(authed):
+    """Saving the page must not pin the game's defaults: a game update may change them."""
+    paths = authed.app.state.manager.paths
+    everything = authed.get("/api/gameplay").json()["values"]
+    authed.put("/api/gameplay", json={**everything, "vein.Zombies.Health": "75"})
+    vein = [line for line in paths.engine_ini.read_text().splitlines() if line.startswith("vein.")]
+    assert vein == ["vein.Zombies.Health=75"]
+    assert not paths.game_ini.exists() or "GS_" not in paths.game_ini.read_text()
+
+    # Values an earlier version pinned go away with the next save, however the number is written.
+    paths.engine_ini.write_text("[ConsoleVariables]\nvein.Zombies.Health=40.0\nvein.PvP=1\nvein.Scarcity.Difficulty=2.0\nvein.Custom=5\n")
+    values = authed.get("/api/gameplay").json()["values"]
+    after = authed.put("/api/gameplay", json=values).json()
+    assert [line for line in paths.engine_ini.read_text().splitlines() if line.startswith("vein.")] == ["vein.Custom=5"]
+    assert after["vein.PvP"] is True and after["vein.Zombies.Health"] == "40"
+
+
 def test_gameplay_defaults_match_the_game():
     """Values the dedicated server logged for its own settings, with no overrides (build 25708939)."""
     from vsm.game.gameplay import rows

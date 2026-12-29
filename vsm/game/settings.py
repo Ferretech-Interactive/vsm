@@ -155,22 +155,33 @@ class GameSettings:
         return out
 
     def write_gameplay(self, values: dict) -> None:
+        """Store the settings that differ from the game's default and remove the rest from the files.
+
+        The page sends every setting. Writing the defaults too would pin them, and the server would
+        keep them after a game update that changes its defaults.
+        """
         files = {"Game": IniFile(self.paths.game_ini), "Engine": IniFile(self.paths.engine_ini)}
-        for label, key, _help, type_, file, section, _default in rows():
+        for label, key, _help, type_, file, section, default in rows():
             if key not in values:
                 continue
             value = values[key]
             if type_ == "bool":
                 text = "1" if value else "0"  # the form Ramjet documents for both ini files
+                is_default = bool(value) == default
             elif type_ == "scarcity":
                 text = str(value)
                 if text not in {v for v, _ in SCARCITY_OPTIONS}:
                     raise VsmError(f"{label}: unknown option.")
+                is_default = text == default
             else:
                 text = str(value).strip()
                 if not _NUMBER.match(text):
                     raise VsmError(f"{label}: '{text}' is not a number.")
-            files[file].set(section, key, text)
+                is_default = float(text) == float(default)
+            if is_default:
+                files[file].remove(section, key)
+            else:
+                files[file].set(section, key, text)
         for f in files.values():
             f.save()
 
