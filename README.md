@@ -306,7 +306,9 @@ it finishes loading), and configures it for a machine with no desktop. A communi
 - **Load UE4SS when the server starts** is a safe-mode switch: turn it off to start the server
   without any script or blueprint mods when a mod is crashing it.
 - Game updates often break UE4SS. The page warns when the game build has changed since UE4SS was
-  installed; use *Update to latest*.
+  installed; use *Update to latest*. After a move to a newer Unreal version, UE4SS's settings for
+  Vein can lag behind: the manager then says so and does not install a version that does not fit
+  the game server.
 - Script and C++ mods run code on your machine with the server's permissions. Only install mods you
   trust. Many mods also have to be installed by every player.
 

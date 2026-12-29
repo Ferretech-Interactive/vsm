@@ -24,7 +24,7 @@ import zipfile
 from pathlib import Path, PurePosixPath
 
 from .. import VsmError
-from ..core.paths import IS_WINDOWS, child, extract_zip, safe_name
+from ..core.paths import IS_WINDOWS, child, extract_zip, file_version, safe_name
 
 RELEASE_API = "https://api.github.com/repos/UE4SS-RE/RE-UE4SS/releases/tags/experimental-latest"
 DOWNLOAD_PREFIX = "https://github.com/UE4SS-RE/RE-UE4SS/releases/download/"
@@ -52,6 +52,25 @@ SERVER_BUILTIN = {"BPML_GenericFunctions", "BPModLoaderMod"}
 # desktop would hold the crashed server open forever instead of letting the watchdog restart it.
 HEADLESS_SETTINGS = {"ConsoleEnabled": "0", "GuiConsoleEnabled": "0", "GuiConsoleVisible": "0", "EnableDumping": "0"}
 KEEP_ON_UPDATE = ("ue4ss/UE4SS-settings.ini", "ue4ss/Mods/mods.txt")
+
+
+class EngineMismatch(VsmError):
+    """UE4SS's config for Vein is for another Unreal version than the installed game server."""
+
+
+def _engine_override(text: str) -> dict[str, str]:
+    """The engine-version keys that have a value in the text of a UE4SS-settings.ini."""
+    found = {}
+    for key in ENGINE_OVERRIDE_KEYS:
+        match = re.search(rf"(?mi)^{key}[ \t]*=[ \t]*(\S*)", text)
+        if match and match.group(1):
+            found[key] = match.group(1)
+    return found
+
+
+def _engine(override: dict[str, str]) -> str | None:
+    major, minor = override.get("MajorVersion", ""), override.get("MinorVersion", "")
+    return f"{int(major)}.{int(minor)}" if major.isdecimal() and minor.isdecimal() else None
 
 
 class Ue4ss:
@@ -91,6 +110,27 @@ class Ue4ss:
         current = self.m.steam.build_id()
         return bool(self.installed and recorded and current and recorded != current)
 
+    def game_engine(self) -> str | None:
+        """The Unreal version of the installed game server, e.g. "5.8", from its executable."""
+        version = file_version(self.m.paths.server_exe)
+        return f"{version[0]}.{version[1]}" if version and version[0] in (4, 5, 6) else None
+
+    def config_engine(self) -> str | None:
+        """The Unreal version the installed UE4SS is set up for."""
+        try:
+            return _engine(_engine_override((self.dir / "UE4SS-settings.ini").read_text(encoding="utf-8", errors="replace")))
+        except OSError:
+            return None
+
+    def engine_mismatch(self) -> str | None:
+        """Why the installed UE4SS does not fit the game's engine, or None (also when either is unknown)."""
+        if not self.installed:
+            return None
+        ours, game = self.config_engine(), self.game_engine()
+        if not ours or not game or ours == game:
+            return None
+        return f"UE4SS is set up for Unreal {ours}, but the game server now runs on Unreal {game}, so it will probably crash on start."
+
     def status(self) -> dict:
         state = self._state() if self.installed else {}
         return {
@@ -102,6 +142,7 @@ class Ue4ss:
             "installed_at": state.get("installed_at"),
             "game_build": state.get("game_build"),
             "build_changed": self.build_changed(),
+            "engine_mismatch": self.engine_mismatch(),
             "game_config": (self.dir / LAYOUT_FILE).is_file(),
             "mods": self.mods() if self.installed else [],
         }
@@ -176,6 +217,19 @@ class Ue4ss:
             # fetched, and that must succeed before any file is replaced.
             bundled_config = f"{prefix}ue4ss/{LAYOUT_FILE}".lower() in {n.lower() for n in names}
             config = None if bundled_config and source == "upload" else self._download_game_config()
+            if config:
+                try:
+                    self._require_engine(config)
+                except VsmError:
+                    config.close()
+                    raise
+            bundled_override = {}
+            if not config:
+                settings = next((n for n in names if n.lower() == f"{prefix}ue4ss/UE4SS-settings.ini".lower()), None)
+                if settings:
+                    # Blank is a choice too: UE4SS then detects the version itself.
+                    theirs = _engine_override(zf.read(settings).decode("utf-8", errors="replace"))
+                    bundled_override = {key: theirs.get(key, "") for key in ENGINE_OVERRIDE_KEYS}
             was_disabled = self.installed and not self.proxy.is_file()
             members = []
             for info in zf.infolist():
@@ -197,6 +251,8 @@ class Ue4ss:
         if config:
             with config:
                 self._apply_game_config(config)
+        # The existing settings file is kept, so a package's own engine version has to be carried over.
+        self._set_settings(bundled_override)
         self._set_settings(HEADLESS_SETTINGS)
         if not self._state():  # first install: switch off the client-only built-in mods
             self.set_mods([{"name": mod["name"], "enabled": mod["name"] in SERVER_BUILTIN or not mod["builtin"] and mod["enabled"]}
@@ -212,6 +268,8 @@ class Ue4ss:
         }
         self.state_file.write_text(json.dumps(state, indent=2), encoding="utf-8")
         self.m.event("UE4SS", f"Installed UE4SS {state['version']} ({source}).")
+        if mismatch := self.engine_mismatch():
+            self.m.event("UE4SS", mismatch)
         return self.status()
 
     def _download_game_config(self):
@@ -219,6 +277,21 @@ class Ue4ss:
         if CONFIGS_ASSET not in assets:
             raise VsmError("The UE4SS release has no game configs; cannot set UE4SS up for Vein.", 502)
         return self._download(assets[CONFIGS_ASSET])
+
+    def _require_engine(self, archive) -> None:
+        """Refuse UE4SS's config for Vein, before any file is replaced, if it is for another engine version."""
+        with zipfile.ZipFile(archive) as zf:
+            try:
+                theirs = _engine(_engine_override(zf.read(GAME_CONFIG + "UE4SS-settings.ini").decode("utf-8", errors="replace")))
+            except KeyError:
+                raise VsmError("The UE4SS release has no config for Vein; cannot set UE4SS up for this game.", 502)
+        archive.seek(0)
+        game = self.game_engine()
+        if theirs and game and theirs != game:
+            raise EngineMismatch(
+                f"UE4SS's settings for Vein are still for Unreal {theirs}, but this game server runs on Unreal {game}, so it would "
+                "probably crash on start. Nothing was changed. Try again once UE4SS has been updated for this version of Vein, "
+                "or install a UE4SS package made for it from a zip.", 409)
 
     def _apply_game_config(self, archive) -> None:
         """Copy Vein's layout and signature files in, and take its engine-version override."""
@@ -230,12 +303,7 @@ class Ue4ss:
             extract_zip(zf, members, self.dir, MAX_FRAMEWORK_BYTES, MAX_FILES)
             # Their settings file is older than the build's, so only the engine override is taken from it.
             theirs = zf.read(GAME_CONFIG + "UE4SS-settings.ini").decode("utf-8", errors="replace")
-        override = {}
-        for key in ENGINE_OVERRIDE_KEYS:
-            match = re.search(rf"(?mi)^{key}[ \t]*=[ \t]*(\S*)", theirs)
-            if match and match.group(1):
-                override[key] = match.group(1)
-        self._set_settings(override)
+        self._set_settings(_engine_override(theirs))
 
     def _set_settings(self, values: dict[str, str]) -> None:
         """Set keys in UE4SS-settings.ini in place, keeping its comments and `Key = Value` style."""
@@ -246,7 +314,7 @@ class Ue4ss:
             return
         for key, value in values.items():
             value = str(value)
-            if not re.fullmatch(r"[\w.]+", value):  # also comes from the downloaded game config
+            if not re.fullmatch(r"[\w.]*", value):  # also comes from the downloaded game config
                 raise VsmError(f"Unexpected value for {key} in the UE4SS settings.")
             text = re.sub(rf"(?mi)^({re.escape(key)}[ \t]*=)[^\r\n]*$", lambda m, v=value: f"{m.group(1)} {v}", text)
         path.write_text(text, encoding="utf-8")

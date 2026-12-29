@@ -103,6 +103,21 @@ def test_failed_download_stops_the_rest_and_can_be_retried(client, monkeypatch):
     assert calls2 == ["download", "ue4ss", "start:SETUP"] and s["setup"]["error"] is None
 
 
+def test_setup_carries_on_when_ue4ss_does_not_fit_the_game_yet(client, monkeypatch):
+    from vsm.storage.ue4ss import EngineMismatch
+
+    m, calls = stub(client, monkeypatch)
+
+    def refuse():
+        raise EngineMismatch("still for Unreal 5.6", 409)
+
+    monkeypatch.setattr(m.ue4ss, "install_from_github", refuse)
+    client.post("/api/setup", json=PLAN)
+    s = wait_idle(client)
+    assert calls == ["download", "start:SETUP"]
+    assert [step["state"] for step in s["setup"]["steps"]] == ["done", "done", "skipped", "done"] and s["setup"]["error"] is None
+
+
 def test_setup_can_choose_the_first_admin_password(tmp_path, monkeypatch):
     monkeypatch.setenv("VSM_DATA_DIR", str(tmp_path))
     monkeypatch.delenv("VSM_ADMIN_PASSWORD", raising=False)

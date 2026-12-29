@@ -332,7 +332,8 @@ export default function Setup({ onDone }: { onDone: () => void }) {
                   {s.state === "running" && <Loader2 size={16} className="animate-spin text-sky-400" />}
                   {s.state === "failed" && <X size={16} className="text-red-400" />}
                   {s.state === "pending" && <Circle size={16} className="text-zinc-600" />}
-                  <span className={s.state === "pending" ? "text-zinc-500" : "text-zinc-200"}>{s.name}</span>
+                  {s.state === "skipped" && <Circle size={16} className="text-amber-400" />}
+                  <span className={s.state === "pending" ? "text-zinc-500" : "text-zinc-200"}>{s.name}{s.state === "skipped" && " (skipped, see the Event log)"}</span>
                 </li>
               ))}
             </ul>

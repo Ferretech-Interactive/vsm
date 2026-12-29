@@ -19,6 +19,7 @@ from .. import VsmError, __version__
 from ..core.network import clean_dll_search, child_env
 from ..integrations.discord_bot import discord_safe
 from ..core.paths import IS_WINDOWS
+from ..storage.ue4ss import EngineMismatch
 from .usage import Usage
 
 log = logging.getLogger("vsm.server")
@@ -72,7 +73,7 @@ class ServerController:
         self.sessions: dict[str, str] = {}
         self._crashes: deque[float] = deque(maxlen=CRASH_LOOP[0])
         # Progress of the guided first-time setup, shown by the UI: [{"name", "state"}], state is
-        # pending | running | done | failed.
+        # pending | running | done | skipped | failed.
         self.setup_steps: list[dict] = []
         self.setup_error: str | None = None
         self._op = threading.Lock()
@@ -364,7 +365,9 @@ class ServerController:
         self.m.game.apply_launch(cfg)
         self.m.steam.fix_steamclient()
         self.m.request_firewall_sync()
-        if self.m.ue4ss.enabled and self.m.ue4ss.build_changed():
+        if self.m.ue4ss.enabled and (mismatch := self.m.ue4ss.engine_mismatch()):
+            self.m.event("UE4SS", f"{mismatch} If it does, turn UE4SS off on the Mods page.")
+        elif self.m.ue4ss.enabled and self.m.ue4ss.build_changed():
             self.m.event("UE4SS", "The game was updated after UE4SS was installed. If the server crashes, update UE4SS or turn it off.")
 
         url = cfg.launch.map + (f"?SessionName={cfg.launch.session_name}" if cfg.launch.session_name else "")
@@ -497,6 +500,11 @@ class ServerController:
             started = time.monotonic()
             try:
                 action()
+            except EngineMismatch as e:
+                # UE4SS is optional and has not caught up with the game: the server itself is still fine.
+                self.setup_steps[index]["state"] = "skipped"
+                self.m.event("SETUP", f"{name}: skipped. {e}")
+                continue
             except Exception as e:
                 if not isinstance(e, VsmError):
                     log.exception("setup step failed: %s", name)  # keep the traceback; the event below has only the message

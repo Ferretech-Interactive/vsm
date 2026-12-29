@@ -64,6 +64,37 @@ def extract_zip(zf: zipfile.ZipFile, members: list[tuple[zipfile.ZipInfo, str]],
                 out.write(chunk)
 
 
+def file_version(path: Path) -> tuple[int, int, int, int] | None:
+    """The version stamped into a Windows executable; None when there is none, or not on Windows."""
+    if not IS_WINDOWS or not path.is_file():
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    api = ctypes.WinDLL("version")
+    api.GetFileVersionInfoSizeW.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(wintypes.DWORD)]
+    api.GetFileVersionInfoSizeW.restype = wintypes.DWORD
+    api.GetFileVersionInfoW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID]
+    api.GetFileVersionInfoW.restype = wintypes.BOOL
+    api.VerQueryValueW.argtypes = [wintypes.LPCVOID, wintypes.LPCWSTR, ctypes.POINTER(wintypes.LPVOID), ctypes.POINTER(wintypes.UINT)]
+    api.VerQueryValueW.restype = wintypes.BOOL
+
+    size = api.GetFileVersionInfoSizeW(str(path), None)
+    if not size:
+        return None
+    data = ctypes.create_string_buffer(size)
+    value, length = wintypes.LPVOID(), wintypes.UINT()
+    if not api.GetFileVersionInfoW(str(path), 0, size, data) or not api.VerQueryValueW(data, "\\", ctypes.byref(value), ctypes.byref(length)):
+        return None
+    if not value.value or length.value < 16:
+        return None
+    # VS_FIXEDFILEINFO: signature, structure version, file version (high, low), ...
+    signature, _, high, low = (wintypes.DWORD * 4).from_address(value.value)
+    if signature != 0xFEEF04BD:
+        return None
+    return high >> 16, high & 0xFFFF, low >> 16, low & 0xFFFF
+
+
 class Paths:
     def __init__(self) -> None:
         self.data = Path(os.environ.get("VSM_DATA_DIR") or "data").resolve()

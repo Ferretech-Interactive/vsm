@@ -35,7 +35,7 @@ export interface Status {
   setup: {
     needed: boolean;
     running: boolean;
-    steps: { name: string; state: "pending" | "running" | "done" | "failed" }[];
+    steps: { name: string; state: "pending" | "running" | "done" | "skipped" | "failed" }[];
     error: string | null;
   };
   version: string;

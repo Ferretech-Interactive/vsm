@@ -19,6 +19,7 @@ interface Ue4ssStatus {
   source: "github" | "upload" | null;
   game_build: string | null;
   build_changed: boolean;
+  engine_mismatch: string | null;
   game_config: boolean;
   mods: ScriptMod[];
 }
@@ -139,7 +140,13 @@ export default function Ue4ss() {
               UE4SS's settings for Vein are missing, and without them the server crashes as it finishes loading. Click "Update to latest" to fetch them.
             </Notice>
           )}
-          {status.build_changed && (
+          {status.engine_mismatch && (
+            <Notice tone="amber">
+              <ShieldAlert size={16} className="mt-0.5 shrink-0" />
+              {status.engine_mismatch} Turn UE4SS off below until it has been updated for this version of Vein.
+            </Notice>
+          )}
+          {status.build_changed && !status.engine_mismatch && (
             <Notice tone="amber">
               <ShieldAlert size={16} className="mt-0.5 shrink-0" />
               The game has been updated since UE4SS was installed. If the server crashes on start, update UE4SS or turn it off below.

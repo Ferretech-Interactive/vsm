@@ -1,5 +1,8 @@
 import io
+import os
+import sys
 import zipfile
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -131,6 +134,49 @@ def test_vein_prepackaged_zip_needs_no_download(client):
     assert upload(client, "/api/ue4ss/upload", "UE4SS-for-Vein.zip", make_zip(files)).status_code == 200
     assert m.ue4ss.downloads == []
     assert "0x99" in (m.paths.ue4ss_dir / "MemberVariableLayout.ini").read_text()
+
+
+def test_config_for_another_engine_is_refused_before_anything_changes(client, monkeypatch):
+    m = client.app.state.manager
+    monkeypatch.setattr(m.ue4ss, "game_engine", lambda: "5.8")
+    for r in (client.post("/api/ue4ss/install"), upload(client, "/api/ue4ss/upload", "generic.zip", framework_zip())):
+        assert r.status_code == 409 and "Unreal 5.6" in r.text and "Unreal 5.8" in r.text
+    assert not m.paths.ue4ss_proxy.exists() and not m.paths.ue4ss_dir.exists()
+
+    monkeypatch.setattr(m.ue4ss, "game_engine", lambda: "5.6")
+    assert client.post("/api/ue4ss/install").status_code == 200
+
+
+def test_engine_upgrade_is_reported_and_a_package_for_it_fixes_it(installed, monkeypatch):
+    m = installed.app.state.manager
+    assert installed.get("/api/ue4ss").json()["engine_mismatch"] is None  # the engine is not known
+    monkeypatch.setattr(m.ue4ss, "game_engine", lambda: "5.8")
+    assert "Unreal 5.6" in installed.get("/api/ue4ss").json()["engine_mismatch"]
+
+    packaged = zipfile.ZipFile(io.BytesIO(framework_zip()))
+    files = {n: packaged.read(n) for n in packaged.namelist()}
+    files["ue4ss/MemberVariableLayout.ini"] = "[UEnum]\n"
+    files["ue4ss/UE4SS-settings.ini"] = SETTINGS.replace("MajorVersion = ", "MajorVersion = 5").replace("MinorVersion = ", "MinorVersion = 8")
+    assert upload(installed, "/api/ue4ss/upload", "UE4SS-for-Vein.zip", make_zip(files)).json()["engine_mismatch"] is None
+    settings = (m.paths.ue4ss_dir / "UE4SS-settings.ini").read_text()
+    assert "MinorVersion = 8" in settings and "ConsoleEnabled = 0" in settings
+
+    # A package that leaves the version blank wants it detected: the old value must not survive.
+    files["ue4ss/UE4SS-settings.ini"] = SETTINGS
+    assert upload(installed, "/api/ue4ss/upload", "UE4SS-for-Vein.zip", make_zip(files)).json()["engine_mismatch"] is None
+    settings = (m.paths.ue4ss_dir / "UE4SS-settings.ini").read_text()
+    assert "MajorVersion = \n" in settings and "MinorVersion = \n" in settings
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows version resources")
+def test_engine_version_is_read_from_the_executable(client):
+    from vsm.core.paths import file_version
+
+    m = client.app.state.manager
+    system = Path(os.environ["SystemRoot"]) / "System32" / "kernel32.dll"
+    assert file_version(system)[0] == 10
+    m.paths.server_exe.write_bytes(b"not an executable")
+    assert file_version(m.paths.server_exe) is None and m.ue4ss.game_engine() is None
 
 
 def test_nothing_is_installed_when_the_game_config_is_unavailable(client, monkeypatch):
