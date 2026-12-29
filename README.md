@@ -497,7 +497,7 @@ list. The signature's trusted comment names the release, for example `vsm v0.1.0
 public key:
 
 ```
-RWRi4bmjV/ClCJRShVGlPYwiY1UV5SdSIX2aiemzoc7enwk5WyjyF+NT
+RWSHzcWHU/fpx41kTHMzB9ELxM6RLDigUkddfVvByqJH3wyCkdf+KC5N
 ```
 
 Download both files next to the file you want to check, then:

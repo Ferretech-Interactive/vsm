@@ -24,7 +24,7 @@ from .. import VsmError
 
 # minisign public keys (the second line of minisign.pub) allowed to sign releases.
 PUBLIC_KEYS: list[str] = [
-    "RWRi4bmjV/ClCJRShVGlPYwiY1UV5SdSIX2aiemzoc7enwk5WyjyF+NT",  # created 2026-11-16
+    "RWSHzcWHU/fpx41kTHMzB9ELxM6RLDigUkddfVvByqJH3wyCkdf+KC5N",  # created 2026-12-28
 ]
 
 MAX_SIGNATURE = 8 * 1024
